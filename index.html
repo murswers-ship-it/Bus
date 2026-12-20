@@ -142,7 +142,8 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const PLACES=[{k:'home',n:'Дом'},{k:'school',n:'Школа'},{k:'center',n:'Центр'}];
 const FALLBACK=[41.3567,69.4533]; // окрестности Куйбая, центр карты по умолчанию
 const REFRESH_MS=45000;
-const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 
 function loadState(){
   try{const s=JSON.parse(localStorage.getItem('bus.v1')||'null'); if(s&&s.places) return s;}catch(e){}
@@ -161,7 +162,9 @@ async function overpass(q){
   let err;
   for(const u of EPS){
     try{
-      const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});
+      const ac=new AbortController(), tm=setTimeout(()=>ac.abort(),20000);
+      const r=await fetch(u,{method:'POST',signal:ac.signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});
+      clearTimeout(tm);
       if(!r.ok) throw new Error('HTTP '+r.status);
       return await r.json();
     }catch(e){err=e;}
@@ -335,7 +338,12 @@ function drawMe(){
 }
 async function loadStops(){
   if(!map) return;
-  if(map.getZoom()<15){ layer.clearLayers(); return; }
+  if(map.getZoom()<15){
+    layer.clearLayers();
+    if(!picked) $('#pkInfo').innerHTML='<span style="color:var(--warn)">Приблизьте карту (кнопка + справа), чтобы увидеть остановки</span>';
+    return;
+  }
+  if(!picked) $('#pkInfo').innerHTML='<span style="color:var(--dim)">Загружаю остановки…</span>';
   const b=map.getBounds();
   const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(5)).join(',');
   try{
@@ -349,7 +357,7 @@ async function loadStops(){
       const lat=e.lat!=null?e.lat:(e.center&&e.center.lat), lon=e.lon!=null?e.lon:(e.center&&e.center.lon);
       if(lat==null||lon==null) return;
       const name=(e.tags&&(e.tags['name:ru']||e.tags.name))||'Остановка';
-      const m=L.circleMarker([lat,lon],{radius:11,color:'#000',weight:2,fillColor:'#ffd23f',fillOpacity:1,bubblingMouseEvents:false}).addTo(layer);
+      const m=L.circleMarker([lat,lon],{radius:14,color:'#000',weight:3,fillColor:'#ffd23f',fillOpacity:1,bubblingMouseEvents:false}).addTo(layer);
       m.on('click',()=>{
         picked={id:String(e.id),name,lat,lon};
         $('#pkName').hidden=true;
@@ -359,8 +367,11 @@ async function loadStops(){
         layer.eachLayer(l=>l.setStyle({fillColor:'#ffd23f'})); m.setStyle({fillColor:'#3ddc84'});
       });
     });
-    if(!(j.elements||[]).length) $('#pkInfo').innerHTML='<span style="color:var(--dim)">Здесь остановок нет на карте. Коснитесь нужного места, чтобы поставить свою.</span>';
-  }catch(e){ $('#pkInfo').innerHTML='<span style="color:var(--warn)">Не удалось загрузить остановки. Попробуйте ещё раз.</span>'; }
+    const n=layer.getLayers().length;
+    if(!picked) $('#pkInfo').innerHTML=n
+      ? '<span style="color:var(--dim)">Остановок на экране: '+n+'. Коснитесь жёлтой точки или пустого места, чтобы поставить свою.</span>'
+      : '<span style="color:var(--dim)">В этой области остановок на карте нет. Коснитесь нужного места, чтобы поставить свою.</span>';
+  }catch(e){ if(!picked) $('#pkInfo').innerHTML='<span style="color:var(--warn)">Остановки не загрузились ('+esc(e&&e.message||'ошибка сети')+'). Сдвиньте карту, чтобы повторить. Можно поставить свою точку касанием.</span>'; }
 }
 function closePicker(){ $('#picker').classList.remove('open'); }
 
