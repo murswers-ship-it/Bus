@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Автобусы</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root{
+  --bg:#000;--card:#111214;--line:#222428;--fg:#f4f5f7;--dim:#8b9099;
+  --acc:#ffd23f;--ok:#3ddc84;--warn:#ff9f1a;--none:#5b606b;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);
+  font:16px/1.25 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+#app{height:100dvh;display:grid;grid-template-rows:auto 1fr auto;
+  padding-top:env(safe-area-inset-top,0px)}
+header{padding:12px 16px 8px;display:flex;gap:10px;align-items:flex-start}
+header .t{flex:1;min-width:0}
+.stopname{font-size:22px;font-weight:700;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{color:var(--dim);font-size:13px;margin-top:3px;display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.ib{width:42px;height:42px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;font-size:18px}
+.ib:active{background:#1c1e22}
+#list{overflow-y:auto;padding:0 12px 12px;-webkit-overflow-scrolling:touch}
+.sec{color:var(--dim);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:10px 4px 6px}
+.row{display:grid;grid-template-columns:62px 1fr auto 34px;gap:10px;align-items:center;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 10px 10px 10px;margin-bottom:8px;min-height:64px}
+.row.fav{border-color:#4a3f12;background:#16140b}
+.num{background:var(--acc);color:#000;font-weight:800;font-size:22px;border-radius:10px;
+  min-height:44px;display:grid;place-items:center;padding:0 4px;letter-spacing:-.02em}
+.to{min-width:0}
+.to b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.to span{display:block;font-size:12.5px;color:var(--dim);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eta{text-align:right;font-variant-numeric:tabular-nums;min-width:74px}
+.eta big{display:block;font-size:26px;font-weight:800;line-height:1}
+.eta small{display:block;font-size:12px;color:var(--dim);margin-top:4px}
+.chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;margin-top:4px}
+.chip.ok{background:#0f3a24;color:var(--ok)}
+.chip.warn{background:#44290a;color:var(--warn)}
+.chip.none{background:#23252a;color:var(--dim)}
+.star{font-size:22px;color:var(--none);text-align:center}
+.star.on{color:var(--acc)}
+.empty{color:var(--dim);text-align:center;padding:48px 24px;line-height:1.5}
+.empty button{margin-top:16px;background:var(--acc);color:#000;font-weight:700;padding:12px 20px;border-radius:12px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));
+  background:#000;border-top:1px solid var(--line)}
+nav button{padding:12px 0;border-radius:12px;background:var(--card);border:1px solid var(--line);font-weight:700;font-size:16px;color:var(--dim)}
+nav button small{display:block;font-weight:500;font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px}
+nav button.on{background:var(--acc);color:#000;border-color:var(--acc)}
+nav button.on small{color:#000a}
+.spin{animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* карта выбора */
+#picker{position:fixed;inset:0;z-index:50;background:#000;display:none;grid-template-rows:auto 1fr auto;
+  padding-top:env(safe-area-inset-top,0px)}
+#picker.open{display:grid}
+#pkhead{display:flex;gap:10px;align-items:center;padding:10px 12px}
+#pkhead .t{flex:1;font-weight:700;font-size:17px;min-width:0}
+#pkhead .t small{display:block;font-weight:400;color:var(--dim);font-size:12.5px;margin-top:2px}
+#map{width:100%;height:100%;background:#0b0b0c}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+#pkfoot{padding:10px 12px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);display:grid;gap:8px}
+#pkfoot .pick{font-size:15px}
+#pkfoot .pick b{display:block;font-size:18px}
+.btn{background:var(--acc);color:#000;font-weight:800;padding:14px;border-radius:12px;text-align:center;font-size:16px}
+.btn[disabled]{background:#2a2c31;color:var(--dim)}
+
+/* настройки */
+#sheet{position:fixed;inset:0;z-index:60;background:#000c;display:none;align-items:flex-end}
+#sheet.open{display:flex}
+#sheet .in{background:#101114;border-top:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;
+  padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));max-height:85dvh;overflow:auto}
+#sheet h3{margin:0 0 6px;font-size:18px}
+#sheet p{color:var(--dim);font-size:13.5px;line-height:1.45;margin:6px 0 10px}
+#sheet input{width:100%;background:#000;border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:12px;font:inherit;font-size:14px}
+#sheet code{background:#000;padding:1px 5px;border-radius:5px;font-size:12.5px;color:var(--acc)}
+#sheet .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+#sheet .acts button{padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-weight:700}
+#sheet .acts button.pri{background:var(--acc);color:#000;border-color:var(--acc)}
+a.lnk{color:var(--acc);text-decoration:none}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="t">
+      <div class="stopname" id="stopname">Остановка не выбрана</div>
+      <div class="meta"><span id="dist"></span><span id="upd"></span></div>
+    </div>
+    <button class="ib" id="btnMap" aria-label="Выбрать остановку на карте">📍</button>
+    <button class="ib" id="btnRef" aria-label="Обновить"><span id="refIco">⟳</span></button>
+    <button class="ib" id="btnSet" aria-label="Настройки">⚙</button>
+  </header>
+  <div id="list"></div>
+  <nav id="tabs"></nav>
+</div>
+
+<div id="picker">
+  <div id="pkhead">
+    <div class="t"><span id="pkTitle">Остановка</span><small>Коснитесь остановки на карте</small></div>
+    <button class="ib" id="pkGps" aria-label="Моё местоположение">◎</button>
+    <button class="ib" id="pkClose" aria-label="Закрыть">✕</button>
+  </div>
+  <div id="map"></div>
+  <div id="pkfoot">
+    <div class="pick" id="pkInfo"><span style="color:var(--dim)">Приблизьте карту, чтобы увидеть остановки</span></div>
+    <button class="btn" id="pkOk" disabled>Выбрать эту остановку</button>
+  </div>
+</div>
+
+<div id="sheet">
+  <div class="in">
+    <h3>Источник живых данных</h3>
+    <p>Бесплатного открытого API с GPS автобусов Ташкента нет. Яндекс и 2ГИС показывают их только в своих приложениях.
+    Остановки и маршруты берутся из OpenStreetMap. Если у вас есть адрес сервиса, который отдаёт время прибытия, вставьте его ниже.</p>
+    <p>Подставляются <code>{lat}</code> <code>{lon}</code> <code>{id}</code> <code>{name}</code>. Ответ: JSON-массив вида
+    <code>[{"ref":"45","eta":3,"next":12,"status":"в пути"}]</code>, где eta и next в минутах.</p>
+    <input id="liveUrl" type="url" placeholder="https://example.com/arrivals?lat={lat}&lon={lon}" autocomplete="off">
+    <div class="acts">
+      <button id="setCancel">Закрыть</button>
+      <button id="setSave" class="pri">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PLACES=[{k:'home',n:'Дом'},{k:'school',n:'Школа'},{k:'center',n:'Центр'}];
+const FALLBACK=[41.3567,69.4533]; // окрестности Куйбая, центр карты по умолчанию
+const REFRESH_MS=45000;
+const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+
+function loadState(){
+  try{const s=JSON.parse(localStorage.getItem('bus.v1')||'null'); if(s&&s.places) return s;}catch(e){}
+  const places={}; PLACES.forEach(p=>places[p.k]={stop:null,fav:[]});
+  return {active:'home',places,live:''};
+}
+let S=loadState();
+function save(){try{localStorage.setItem('bus.v1',JSON.stringify(S));}catch(e){}}
+let me=null;          // {lat,lon}
+const routesMem={};   // key place -> {routes, at}
+let live={};          // place -> {ref|to: {...}}
+let lastUpd=0;
+
+/* ---------- Overpass ---------- */
+async function overpass(q){
+  let err;
+  for(const u of EPS){
+    try{
+      const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      return await r.json();
+    }catch(e){err=e;}
+  }
+  throw err;
+}
+async function fetchRoutes(stop){
+  const ck='rt.'+stop.id;
+  try{
+    const c=JSON.parse(localStorage.getItem(ck)||'null');
+    if(c&&Date.now()-c.at<12*3600e3) return c.routes;
+  }catch(e){}
+  const q='[out:json][timeout:25];('+
+    'node(around:45,'+stop.lat+','+stop.lon+')["highway"="bus_stop"];'+
+    'node(around:45,'+stop.lat+','+stop.lon+')["public_transport"];'+
+    ');rel(bn)["route"~"^(bus|trolleybus|share_taxi|minibus)$"];out tags;';
+  const j=await overpass(q);
+  const seen={}, routes=[];
+  (j.elements||[]).forEach(e=>{
+    const t=e.tags||{}; const ref=t.ref||t.name||'?';
+    const to=t.to||(t.name&&t.name.split(/[→>-]\s*/).pop())||'';
+    const key=ref+'|'+to;
+    if(seen[key]) return; seen[key]=1;
+    routes.push({key,ref,to,from:t.from||'',interval:t.interval||t.headway||'',type:t.route});
+  });
+  routes.sort((a,b)=>{const x=parseInt(a.ref),y=parseInt(b.ref);
+    if(isNaN(x)&&isNaN(y)) return a.ref.localeCompare(b.ref);
+    if(isNaN(x)) return 1; if(isNaN(y)) return -1; return x-y||a.ref.localeCompare(b.ref);});
+  try{localStorage.setItem(ck,JSON.stringify({at:Date.now(),routes}));}catch(e){}
+  return routes;
+}
+
+/* ---------- живые данные (подключаемый источник) ---------- */
+async function fetchLive(stop){
+  if(!S.live) return {};
+  const url=S.live.replace('{lat}',stop.lat).replace('{lon}',stop.lon)
+    .replace('{id}',encodeURIComponent(stop.id)).replace('{name}',encodeURIComponent(stop.name));
+  const r=await fetch(url,{cache:'no-store'});
+  if(!r.ok) throw new Error('live '+r.status);
+  const arr=await r.json(); const out={};
+  (Array.isArray(arr)?arr:[]).forEach(a=>{ if(a&&a.ref!=null) out[String(a.ref)]=a; });
+  return out;
+}
+
+/* ---------- GPS телефона ---------- */
+function dist(a,b){
+  const R=6371000,t=x=>x*Math.PI/180,dLa=t(b.lat-a.lat),dLo=t(b.lon-a.lon);
+  const h=Math.sin(dLa/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dLo/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function getGps(cb){
+  if(!navigator.geolocation){cb&&cb(null);return;}
+  navigator.geolocation.getCurrentPosition(p=>{
+    me={lat:p.coords.latitude,lon:p.coords.longitude}; cb&&cb(me);
+  },()=>{cb&&cb(null);},{enableHighAccuracy:true,timeout:8000,maximumAge:20000});
+}
+
+/* ---------- отрисовка ---------- */
+function renderTabs(){
+  $('#tabs').innerHTML=PLACES.map(p=>{
+    const st=S.places[p.k].stop;
+    return '<button data-k="'+p.k+'" class="'+(S.active===p.k?'on':'')+'">'+p.n+
+      '<small>'+esc(st?st.name:'не выбрана')+'</small></button>';
+  }).join('');
+}
+function fmtMin(m){ return m==null||isNaN(m)?'—':(m<1?'сейчас':m+' мин'); }
+function renderHeader(){
+  const st=S.places[S.active].stop;
+  $('#stopname').textContent=st?st.name:'Остановка не выбрана';
+  $('#dist').textContent=(st&&me)?('до остановки '+Math.round(dist(me,st))+' м'):'';
+  $('#upd').textContent=lastUpd?('обновлено '+new Date(lastUpd).toLocaleTimeString('ru-RU')):'';
+}
+function renderList(msg){
+  const box=$('#list'), p=S.places[S.active];
+  if(!p.stop){
+    box.innerHTML='<div class="empty">Для места «'+esc(PLACES.find(x=>x.k===S.active).n)+'» ещё не выбрана остановка.<br><button id="emptyPick">Выбрать на карте</button></div>';
+    return;
+  }
+  const mem=routesMem[S.active];
+  if(!mem){ box.innerHTML='<div class="empty">'+(msg||'Загружаю маршруты…')+'</div>'; return; }
+  if(mem.err){ box.innerHTML='<div class="empty">Не удалось загрузить маршруты.<br>Проверьте интернет и нажмите ⟳.</div>'; return; }
+  if(!mem.routes.length){ box.innerHTML='<div class="empty">Для этой остановки в OpenStreetMap нет данных о маршрутах. Выберите соседнюю остановку.</div>'; return; }
+  const lv=live[S.active]||{};
+  const favKeys=p.fav;
+  const favs=favKeys.map(k=>mem.routes.find(r=>r.key===k)).filter(Boolean);
+  const rest=mem.routes.filter(r=>favKeys.indexOf(r.key)<0);
+  const row=(r,isFav)=>{
+    const l=lv[r.ref];
+    let eta='—',next='',chip='<span class="chip none">нет данных</span>';
+    if(l){
+      eta=fmtMin(l.eta); if(l.next!=null) next='след. '+fmtMin(l.next);
+      const s=String(l.status||'в пути'); const late=/задерж|опозд|late|delay/i.test(s);
+      chip='<span class="chip '+(late?'warn':'ok')+'">'+esc(s)+'</span>';
+    }else if(r.interval){ next='каждые '+esc(r.interval)+' мин'; }
+    const sub=r.from?('из '+esc(r.from)):(r.type==='share_taxi'||r.type==='minibus'?'маршрутка':'автобус');
+    return '<div class="row'+(isFav?' fav':'')+'"><div class="num">'+esc(r.ref)+'</div>'+
+      '<div class="to"><b>'+esc(r.to||'направление не указано')+'</b><span>'+sub+'</span></div>'+
+      '<div class="eta"><big>'+eta+'</big><small>'+next+'</small>'+chip+'</div>'+
+      '<button class="star'+(isFav?' on':'')+'" data-k="'+esc(r.key)+'" aria-label="Избранный">'+(isFav?'★':'☆')+'</button></div>';
+  };
+  let h='';
+  if(favs.length) h+='<div class="sec">Избранные</div>'+favs.map(r=>row(r,true)).join('');
+  h+='<div class="sec">Все автобусы · '+mem.routes.length+'</div>'+rest.map(r=>row(r,false)).join('');
+  if(!S.live) h+='<div class="empty" style="padding:16px 8px;font-size:13px">Времени прибытия пока нет: нет открытого источника GPS автобусов. '+
+    'Подключите свой в ⚙ или откройте остановку в <a class="lnk" target="_blank" rel="noopener" href="https://yandex.uz/maps/?ll='+p.stop.lon+'%2C'+p.stop.lat+'&z=17">Яндекс Картах</a>.</div>';
+  const top=box.scrollTop; box.innerHTML=h; box.scrollTop=top;
+}
+function renderAll(){ renderTabs(); renderHeader(); renderList(); }
+
+/* ---------- обновление ---------- */
+let busy=false;
+async function refresh(force){
+  if(busy) return; busy=true; $('#refIco').classList.add('spin');
+  const key=S.active, st=S.places[key].stop;
+  getGps(()=>renderHeader());
+  if(st){
+    try{
+      if(!routesMem[key]||routesMem[key].stopId!==st.id||force){
+        routesMem[key]=null; renderList();
+        routesMem[key]={stopId:st.id,routes:await fetchRoutes(st)};
+      }
+    }catch(e){ routesMem[key]={stopId:st.id,routes:[],err:true}; }
+    try{ live[key]=await fetchLive(st); }catch(e){ live[key]={}; }
+  }
+  lastUpd=Date.now(); busy=false; $('#refIco').classList.remove('spin');
+  renderAll();
+}
+
+/* ---------- карта выбора ---------- */
+let map=null, layer=null, picked=null, pickKey=null, meMarker=null, stopsTimer=null;
+function openPicker(){
+  pickKey=S.active; picked=null;
+  $('#pkTitle').textContent='Остановка: '+PLACES.find(x=>x.k===pickKey).n;
+  $('#pkOk').disabled=true;
+  $('#pkInfo').innerHTML='<span style="color:var(--dim)">Приблизьте карту, чтобы увидеть остановки</span>';
+  $('#picker').classList.add('open');
+  if(typeof L==='undefined'){ $('#pkInfo').textContent='Карта не загрузилась. Проверьте интернет.'; return; }
+  const cur=S.places[pickKey].stop;
+  const c=cur?[cur.lat,cur.lon]:(me?[me.lat,me.lon]:FALLBACK);
+  if(!map){
+    map=L.map('map',{zoomControl:false,attributionControl:true}).setView(c,cur?17:16);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+    L.control.zoom({position:'topright'}).addTo(map);
+    layer=L.layerGroup().addTo(map);
+    map.on('moveend',()=>{clearTimeout(stopsTimer);stopsTimer=setTimeout(loadStops,350);});
+  }else{ map.setView(c,cur?17:Math.max(map.getZoom(),16)); }
+  setTimeout(()=>{map.invalidateSize();loadStops();},60);
+  if(!cur&&!me) getGps(p=>{ if(p&&map) map.setView([p.lat,p.lon],17); drawMe(); });
+  drawMe();
+}
+function drawMe(){
+  if(!map||!me) return;
+  if(meMarker) meMarker.setLatLng([me.lat,me.lon]);
+  else meMarker=L.circleMarker([me.lat,me.lon],{radius:8,color:'#fff',weight:3,fillColor:'#2f80ff',fillOpacity:1}).addTo(map);
+}
+async function loadStops(){
+  if(!map) return;
+  if(map.getZoom()<15){ layer.clearLayers(); return; }
+  const b=map.getBounds();
+  const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(5)).join(',');
+  try{
+    const j=await overpass('[out:json][timeout:25];(node["highway"="bus_stop"]('+bb+');node["public_transport"="platform"]["bus"="yes"]('+bb+'););out body 400;');
+    layer.clearLayers();
+    (j.elements||[]).forEach(e=>{
+      const name=(e.tags&&(e.tags['name:ru']||e.tags.name))||'Остановка';
+      const m=L.circleMarker([e.lat,e.lon],{radius:11,color:'#000',weight:2,fillColor:'#ffd23f',fillOpacity:1}).addTo(layer);
+      m.on('click',()=>{
+        picked={id:String(e.id),name,lat:e.lat,lon:e.lon};
+        $('#pkInfo').innerHTML='<b>'+esc(name)+'</b><span style="color:var(--dim)">'+
+          (me?Math.round(dist(me,picked))+' м от вас':'остановка выбрана')+'</span>';
+        $('#pkOk').disabled=false;
+        layer.eachLayer(l=>l.setStyle({fillColor:'#ffd23f'})); m.setStyle({fillColor:'#3ddc84'});
+      });
+    });
+  }catch(e){ $('#pkInfo').innerHTML='<span style="color:var(--warn)">Не удалось загрузить остановки. Попробуйте ещё раз.</span>'; }
+}
+function closePicker(){ $('#picker').classList.remove('open'); }
+
+/* ---------- события ---------- */
+$('#tabs').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  if(b.dataset.k===S.active){ openPicker(); return; }   // повторное нажатие на активное место открывает карту
+  S.active=b.dataset.k; save(); renderAll(); refresh();
+});
+$('#list').addEventListener('click',e=>{
+  if(e.target.id==='emptyPick'){ openPicker(); return; }
+  const s=e.target.closest('.star'); if(!s) return;
+  const p=S.places[S.active], k=s.dataset.k, i=p.fav.indexOf(k);
+  if(i>=0) p.fav.splice(i,1);
+  else{ if(p.fav.length>=3) p.fav.shift(); p.fav.push(k); }  // всего три избранных
+  save(); renderList();
+});
+$('#btnMap').onclick=openPicker;
+$('#btnRef').onclick=()=>refresh(true);
+$('#pkClose').onclick=closePicker;
+$('#pkGps').onclick=()=>getGps(p=>{ if(p&&map){ map.setView([p.lat,p.lon],17); drawMe(); } });
+$('#pkOk').onclick=()=>{
+  if(!picked) return;
+  const old=S.places[pickKey].stop;
+  S.places[pickKey].stop=picked;
+  if(!old||old.id!==picked.id) S.places[pickKey].fav=[];
+  routesMem[pickKey]=null; S.active=pickKey; save(); closePicker(); renderAll(); refresh(true);
+};
+$('#btnSet').onclick=()=>{ $('#liveUrl').value=S.live||''; $('#sheet').classList.add('open'); };
+$('#setCancel').onclick=()=>$('#sheet').classList.remove('open');
+$('#setSave').onclick=()=>{ S.live=$('#liveUrl').value.trim(); save(); $('#sheet').classList.remove('open'); refresh(true); };
+$('#sheet').addEventListener('click',e=>{ if(e.target.id==='sheet') $('#sheet').classList.remove('open'); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refresh(); });
+setInterval(()=>{ if(!document.hidden) refresh(); },REFRESH_MS);
+
+/* ---------- старт ---------- */
+renderAll();
+getGps(()=>{ renderHeader(); });
+refresh();
+})();
+</script>
+</body>
+</html>
