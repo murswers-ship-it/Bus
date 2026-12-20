@@ -73,6 +73,7 @@ nav button.on small{color:#000a}
 #pkfoot .pick b{display:block;font-size:18px}
 .btn{background:var(--acc);color:#000;font-weight:800;padding:14px;border-radius:12px;text-align:center;font-size:16px}
 .btn[disabled]{background:#2a2c31;color:var(--dim)}
+#pkName{width:100%;background:#000;border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:11px;font:inherit;font-size:15px}
 
 /* настройки */
 #sheet{position:fixed;inset:0;z-index:60;background:#000c;display:none;align-items:flex-end}
@@ -112,7 +113,8 @@ a.lnk{color:var(--acc);text-decoration:none}
   </div>
   <div id="map"></div>
   <div id="pkfoot">
-    <div class="pick" id="pkInfo"><span style="color:var(--dim)">Приблизьте карту, чтобы увидеть остановки</span></div>
+    <div class="pick" id="pkInfo"><span style="color:var(--dim)">Приблизьте карту, чтобы увидеть остановки. Если нужной нет, коснитесь места на карте.</span></div>
+    <input id="pkName" type="text" hidden maxlength="40" placeholder="Название остановки" autocomplete="off">
     <button class="btn" id="pkOk" disabled>Выбрать эту остановку</button>
   </div>
 </div>
@@ -172,13 +174,20 @@ async function fetchRoutes(stop){
     const c=JSON.parse(localStorage.getItem(ck)||'null');
     if(c&&Date.now()-c.at<12*3600e3) return c.routes;
   }catch(e){}
-  const q='[out:json][timeout:25];('+
-    'node(around:45,'+stop.lat+','+stop.lon+')["highway"="bus_stop"];'+
-    'node(around:45,'+stop.lat+','+stop.lon+')["public_transport"];'+
-    ');rel(bn)["route"~"^(bus|trolleybus|share_taxi|minibus)$"];out tags;';
-  const j=await overpass(q);
+  const base='[out:json][timeout:25];', flt='["route"~"^(bus|trolleybus|share_taxi|minibus)$"]';
+  const at=stop.lat+','+stop.lon;
+  let els=[];
+  if(!stop.custom){
+    const j1=await overpass(base+'(node(around:45,'+at+')["highway"="bus_stop"];node(around:45,'+at+')["public_transport"];);rel(bn)'+flt+';out tags;');
+    els=j1.elements||[];
+  }
+  if(!els.length){
+    // остановка не привязана к маршрутам: берём маршруты, чьи дороги проходят рядом
+    const j2=await overpass(base+'way(around:35,'+at+')["highway"];rel(bw)'+flt+';out tags;');
+    els=j2.elements||[];
+  }
   const seen={}, routes=[];
-  (j.elements||[]).forEach(e=>{
+  els.forEach(e=>{
     const t=e.tags||{}; const ref=t.ref||t.name||'?';
     const to=t.to||(t.name&&t.name.split(/[→>-]\s*/).pop())||'';
     const key=ref+'|'+to;
@@ -188,7 +197,7 @@ async function fetchRoutes(stop){
   routes.sort((a,b)=>{const x=parseInt(a.ref),y=parseInt(b.ref);
     if(isNaN(x)&&isNaN(y)) return a.ref.localeCompare(b.ref);
     if(isNaN(x)) return 1; if(isNaN(y)) return -1; return x-y||a.ref.localeCompare(b.ref);});
-  try{localStorage.setItem(ck,JSON.stringify({at:Date.now(),routes}));}catch(e){}
+  if(routes.length){ try{localStorage.setItem(ck,JSON.stringify({at:Date.now(),routes}));}catch(e){} }
   return routes;
 }
 
@@ -289,7 +298,7 @@ async function refresh(force){
 }
 
 /* ---------- карта выбора ---------- */
-let map=null, layer=null, picked=null, pickKey=null, meMarker=null, stopsTimer=null;
+let map=null, layer=null, picked=null, pickKey=null, meMarker=null, stopsTimer=null, customMarker=null;
 function openPicker(){
   pickKey=S.active; picked=null;
   $('#pkTitle').textContent='Остановка: '+PLACES.find(x=>x.k===pickKey).n;
@@ -305,6 +314,15 @@ function openPicker(){
     L.control.zoom({position:'topright'}).addTo(map);
     layer=L.layerGroup().addTo(map);
     map.on('moveend',()=>{clearTimeout(stopsTimer);stopsTimer=setTimeout(loadStops,350);});
+    map.on('click',e=>{   // касание пустого места ставит свою остановку
+      if(customMarker) customMarker.remove();
+      customMarker=L.circleMarker(e.latlng,{radius:11,color:'#fff',weight:3,fillColor:'#3ddc84',fillOpacity:1}).addTo(map);
+      layer.eachLayer(l=>l.setStyle({fillColor:'#ffd23f'}));
+      picked={id:'c'+e.latlng.lat.toFixed(5)+'_'+e.latlng.lng.toFixed(5),name:'Моя остановка',lat:e.latlng.lat,lon:e.latlng.lng,custom:true};
+      $('#pkName').hidden=false; $('#pkName').value='Моя остановка';
+      $('#pkInfo').innerHTML='<b>Своя точка</b><span style="color:var(--dim)">Маршруты подберутся по ближайшим дорогам</span>';
+      $('#pkOk').disabled=false;
+    });
   }else{ map.setView(c,cur?17:Math.max(map.getZoom(),16)); }
   setTimeout(()=>{map.invalidateSize();loadStops();},60);
   if(!cur&&!me) getGps(p=>{ if(p&&map) map.setView([p.lat,p.lon],17); drawMe(); });
@@ -321,19 +339,27 @@ async function loadStops(){
   const b=map.getBounds();
   const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(5)).join(',');
   try{
-    const j=await overpass('[out:json][timeout:25];(node["highway"="bus_stop"]('+bb+');node["public_transport"="platform"]["bus"="yes"]('+bb+'););out body 400;');
+    const j=await overpass('[out:json][timeout:25];('+
+      'node["highway"="bus_stop"]('+bb+');'+
+      'node["public_transport"~"^(platform|stop_position)$"]('+bb+');'+
+      'way["public_transport"="platform"]["bus"="yes"]('+bb+');'+
+      ');out center body 500;');
     layer.clearLayers();
     (j.elements||[]).forEach(e=>{
+      const lat=e.lat!=null?e.lat:(e.center&&e.center.lat), lon=e.lon!=null?e.lon:(e.center&&e.center.lon);
+      if(lat==null||lon==null) return;
       const name=(e.tags&&(e.tags['name:ru']||e.tags.name))||'Остановка';
-      const m=L.circleMarker([e.lat,e.lon],{radius:11,color:'#000',weight:2,fillColor:'#ffd23f',fillOpacity:1}).addTo(layer);
+      const m=L.circleMarker([lat,lon],{radius:11,color:'#000',weight:2,fillColor:'#ffd23f',fillOpacity:1,bubblingMouseEvents:false}).addTo(layer);
       m.on('click',()=>{
-        picked={id:String(e.id),name,lat:e.lat,lon:e.lon};
+        picked={id:String(e.id),name,lat,lon};
+        $('#pkName').hidden=true;
         $('#pkInfo').innerHTML='<b>'+esc(name)+'</b><span style="color:var(--dim)">'+
           (me?Math.round(dist(me,picked))+' м от вас':'остановка выбрана')+'</span>';
         $('#pkOk').disabled=false;
         layer.eachLayer(l=>l.setStyle({fillColor:'#ffd23f'})); m.setStyle({fillColor:'#3ddc84'});
       });
     });
+    if(!(j.elements||[]).length) $('#pkInfo').innerHTML='<span style="color:var(--dim)">Здесь остановок нет на карте. Коснитесь нужного места, чтобы поставить свою.</span>';
   }catch(e){ $('#pkInfo').innerHTML='<span style="color:var(--warn)">Не удалось загрузить остановки. Попробуйте ещё раз.</span>'; }
 }
 function closePicker(){ $('#picker').classList.remove('open'); }
@@ -358,6 +384,7 @@ $('#pkClose').onclick=closePicker;
 $('#pkGps').onclick=()=>getGps(p=>{ if(p&&map){ map.setView([p.lat,p.lon],17); drawMe(); } });
 $('#pkOk').onclick=()=>{
   if(!picked) return;
+  if(picked.custom) picked.name=($('#pkName').value.trim()||'Моя остановка');
   const old=S.places[pickKey].stop;
   S.places[pickKey].stop=picked;
   if(!old||old.id!==picked.id) S.places[pickKey].fav=[];
